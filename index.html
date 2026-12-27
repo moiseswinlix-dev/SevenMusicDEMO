@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cancionero de la iglesia</title>
+<style>
+:root{--bg:#f7f9fc;--tx:#172033;--ac:#2448a8;--ln:#cfd7e6;color-scheme:light}
+input[type=number]{font:inherit;width:4.5em;min-height:44px}
+:root[data-theme=dark]{--bg:#121826;--tx:#e8ecf5;--ac:#f0c466;--ln:#33405c;color-scheme:dark}
+:root[data-theme=dark] #hoja{filter:invert(.92) hue-rotate(180deg)}
+body{margin:0 auto;max-width:640px;padding:16px;background:var(--bg);color:var(--tx);font-family:system-ui,sans-serif}
+h1{font:700 1.7rem Georgia,serif;margin:.3em 0}
+h2{font-size:1em;margin:1.4em 0 .4em;color:var(--ac)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--ln);position:sticky;top:0;background:var(--bg)}
+button{font:inherit;min-width:44px;min-height:44px;border:1px solid var(--ln);border-radius:6px;background:transparent;color:inherit}
+button[aria-pressed=true]{border-color:var(--ac);color:var(--ac);font-weight:700}
+.line{display:flex;flex-wrap:wrap;align-items:flex-end;margin:.35em 0}
+.seg{white-space:pre}
+.ch{display:block;color:var(--ac);font-weight:700;min-height:1.3em;padding-right:.4em}
+.solo .ch{display:none}
+#parti{margin-top:12px}select{font:inherit;min-height:44px;max-width:100%}#hoja{background:#fff;color:#000;overflow-x:auto;border-radius:6px}
+[hidden]{display:none!important}
+body.bloqueado>:not(#puerta){display:none!important}#puerta{text-align:center;margin-top:20vh}
+</style>
+</head>
+<body>
+<div id="puerta" hidden>
+  <h1>Cancionero de la iglesia</h1>
+  <button id="entrar">Entrar con Google</button>
+  <p id="aviso" role="status"></p>
+</div>
+<button id="salir" style="float:left" hidden>Salir</button>
+<button id="tema" style="float:right"></button>
+<h1>Luz de la mañana</h1>
+<div class="bar">
+  <button id="g" aria-pressed="true">Guitarristas</button>
+  <button id="c" aria-pressed="false">Cantantes</button>
+  <button id="p" aria-pressed="false">Partitura</button>
+</div>
+<div class="bar" id="tono">
+  <button id="menos" aria-label="Bajar medio tono">−</button>
+  <strong id="key" aria-live="polite"></strong>
+  <button id="mas" aria-label="Subir medio tono">+</button>
+  <button id="lat" aria-pressed="false">Do Re Mi</button>
+</div>
+<div class="bar" id="letra">
+  <button id="am" aria-label="Letra más pequeña">A−</button>
+  <button id="ap" aria-label="Letra más grande">A+</button>
+</div>
+<main id="song"></main>
+<section id="parti" hidden>
+  <label>Abrir partitura (.musicxml, .mxl, .xml)<br><input type="file" id="file" accept=".musicxml,.mxl,.xml"></label>
+  <p id="msg" role="status">Elige un archivo exportado desde MuseScore o Sibelius.</p>
+  <div class="bar">
+    <label>Parte <select id="parte"><option value="">Todas</option></select></label>
+    <label>Instrumento <select id="inst"><option value="0">En Do (piano, flauta)</option><option value="2">En Si♭ (trompeta, clarinete)</option><option value="9">En Mi♭ (saxo alto)</option><option value="7">En Fa (corno)</option></select></label>
+    <button id="zm" aria-label="Alejar partitura">🔍−</button>
+    <button id="zp" aria-label="Acercar partitura">🔍+</button>
+  </div>
+  <div class="bar">
+    <button id="play">▶ Escuchar</button>
+    <button id="metro" aria-pressed="false">Metrónomo</button>
+    <label>Tempo <input type="number" id="bpm" min="30" max="240" value="90"></label>
+    <label>Pulsos <select id="pulsos"><option>2</option><option>3</option><option selected>4</option><option>6</option></select></label>
+  </div>
+  <div id="hoja"></div>
+</section>
+<script src="https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@3.0.0/build/opensheetmusicdisplay.min.js"></script>
+<script>
+// Canción de ejemplo en formato ChordPro
+const song = `[Verso]
+[G]Cuando llega la ma[C]ñana
+[G]canta hoy mi cora[D]zón
+[Em]cada día es un re[C]galo
+[G]que re[D]cibo con a[G]mor
+[Coro]
+[C]Luz, [D]luz que me [G]guía
+[C]paz que [D]llena mi [Em]voz
+[C]toda [D]la alegría [G]mía
+[Am]la com[D]parto con [G]Dios`;
+const S=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const F=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
+const L={C:'Do',D:'Re',E:'Mi',F:'Fa',G:'Sol',A:'La',B:'Si'};
+const BASE=7; // tono original: Sol
+let t=0, latin=false, size=18;
+const $=id=>document.getElementById(id);
+function note(n){
+  const flats=[1,3,5,8,10].includes((BASE+t+12)%12);
+  const i=(S.indexOf(n)>=0?S.indexOf(n):F.indexOf(n));
+  const r=(flats?F:S)[(i+t+12)%12];
+  return latin ? L[r[0]]+r.slice(1) : r;
+}
+const chord=c=>c.replace(/[A-G][#b]?/g,note);
+function draw(){
+  $('song').innerHTML=song.split('\n').map(line=>{
+    if(/^\[(Verso|Coro|Puente)\]$/.test(line)) return `<h2>${line.slice(1,-1)}</h2>`;
+    const parts=line.split(/\[([^\]]+)\]/);
+    let out=parts[0]?`<span class="seg"><span class="ch"></span>${parts[0]}</span>`:'';
+    for(let i=1;i<parts.length;i+=2)
+      out+=`<span class="seg"><span class="ch">${chord(parts[i])}</span>${parts[i+1]}</span>`;
+    return `<div class="line">${out}</div>`;
+  }).join('');
+  $('key').textContent='Tono: '+note('G');
+  $('song').style.fontSize=size+'px';
+}
+let osmd=null, cargada=false, zoom=1;
+$('parte').onchange=$('inst').onchange=()=>partitura();
+$('zm').onclick=()=>{zoom=Math.max(.5,zoom-.1);partitura()};
+$('zp').onclick=()=>{zoom=Math.min(2,zoom+.1);partitura()};
+function partitura(){
+  parar();
+  if(!cargada) return;
+  osmd.Sheet.Transpose = (t>6 ? t-12 : t) + Number($('inst').value);
+  osmd.Sheet.Instruments.forEach((x,i)=>x.Visible = $('parte').value==='' || $('parte').value==i);
+  osmd.zoom=zoom;
+  osmd.render();
+}
+function vista(v){
+  parar();
+  const hoja=v==='p';
+  $('song').hidden=hoja; $('letra').hidden=hoja; $('parti').hidden=!hoja;
+  $('tono').hidden=v==='c';
+  $('key').hidden=false;
+  $('song').classList.toggle('solo',v==='c');
+  for(const id of ['g','c','p']) $(id).setAttribute('aria-pressed',id===v);
+  $('lat').hidden=hoja;
+  draw();
+  if(hoja){
+    $('key').textContent='Semitonos: '+((t>6?t-12:t)||0);
+    partitura();
+  }
+}
+$('g').onclick=()=>{metronomo(false);vista('g')};
+$('c').onclick=()=>{metronomo(false);vista('c')};
+$('p').onclick=()=>vista('p');
+$('file').onchange=async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  parar(); cargada=false; $('msg').textContent='Cargando…';
+  try{
+    if(!osmd){
+      osmd=new opensheetmusicdisplay.OpenSheetMusicDisplay('hoja',{autoResize:true,drawingParameters:'compacttight'});
+      osmd.TransposeCalculator=new opensheetmusicdisplay.TransposeCalculator();
+    }
+    await osmd.load(f.name.toLowerCase().endsWith('.mxl')?f:await f.text());
+    $('parte').replaceChildren(new Option('Todas',''),...osmd.Sheet.Instruments.map((x,i)=>new Option(x.Name||'Parte '+(i+1),i)));
+    cargada=true; if(osmd.Sheet.HasBPMInfo) $('bpm').value=Math.round(osmd.Sheet.DefaultStartTempoInBpm);
+    partitura(); $('msg').textContent=f.name;
+  }catch(err){
+    $('msg').textContent='No se pudo abrir. Revisa tu conexión y que el archivo sea MusicXML.';
+  }
+};
+$('menos').onclick=()=>{t=(t+11)%12;cambiar()};
+$('mas').onclick=()=>{t=(t+1)%12;cambiar()};
+$('lat').onclick=e=>{latin=!latin;e.target.setAttribute('aria-pressed',latin);draw()};
+$('am').onclick=()=>{size=Math.max(14,size-2);draw()};
+$('ap').onclick=()=>{size=Math.min(36,size+2);draw()};
+// Sonido y metrónomo
+let ctx=null, mctx=null, fin=0, reloj=0;
+const tempo=()=>Math.min(240,Math.max(30,Number($('bpm').value)||90));
+function tono(c,hz,inicio,dur,vol){
+  const o=c.createOscillator(), g=c.createGain();
+  o.type='triangle'; o.frequency.value=hz;
+  g.gain.setValueAtTime(0,inicio);
+  g.gain.linearRampToValueAtTime(vol,inicio+.01);
+  g.gain.linearRampToValueAtTime(0,inicio+dur);
+  o.connect(g).connect(c.destination); o.start(inicio); o.stop(inicio+dur);
+}
+function parar(){
+  clearTimeout(fin); if(ctx) ctx.close(); ctx=null; $('play').textContent='▶ Escuchar';
+}
+$('play').onclick=()=>{
+  if(ctx) return parar();
+  if(!cargada){ $('msg').textContent='Primero abre una partitura.'; return; }
+  ctx=new AudioContext();
+  const it=osmd.Sheet.MusicPartManager.getIterator(), seg=240/tempo(), t0=ctx.currentTime+.1;
+  let total=0;
+  while(!it.EndReached){
+    const cuando=it.CurrentEnrolledTimestamp.RealValue*seg;
+    for(const ve of it.CurrentVoiceEntries||[]){
+      const parte=ve.ParentVoice.Parent;
+      if(!parte.Visible || ve.IsGrace) continue;
+      for(const n of ve.Notes){
+        const lig=n.NoteTie;
+        if(n.isRest() || (lig && lig.StartNote!==n)) continue;
+        const dur=(lig?lig.Duration:n.Length).RealValue*seg;
+        // nota en sonido real (sin la transposición de lectura)
+        const midi=n.halfTone+12+(parte.PlaybackTranspose||0)-Number($('inst').value);
+        if(dur>0) tono(ctx,440*2**((midi-69)/12),t0+cuando,dur,.12);
+        total=Math.max(total,cuando+dur);
+      }
+    }
+    it.moveToNext();
+  }
+  $('play').textContent='■ Detener';
+  fin=setTimeout(parar,(total+.3)*1000);
+};
+function metronomo(activar){
+  clearInterval(reloj); if(mctx) mctx.close(); mctx=null;
+  $('metro').setAttribute('aria-pressed',activar);
+  if(!activar) return;
+  mctx=new AudioContext();
+  let sig=mctx.currentTime+.05, pulso=0;
+  reloj=setInterval(()=>{
+    while(sig<mctx.currentTime+.2){
+      tono(mctx,pulso%Number($('pulsos').value)?880:1320,sig,.05,.3);
+      sig+=60/tempo(); pulso++;
+    }
+  },50);
+}
+$('metro').onclick=()=>metronomo(!mctx);
+$('bpm').onchange=parar;
+function tema(v){
+  document.documentElement.dataset.theme=v;
+  $('tema').textContent=v==='dark'?'Modo claro':'Modo oscuro';
+  try{localStorage.setItem('tema',v)}catch(e){}
+}
+$('tema').onclick=()=>tema(document.documentElement.dataset.theme==='dark'?'light':'dark');
+let guardado; try{guardado=localStorage.getItem('tema')}catch(e){}
+tema(guardado||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'));
+function cambiar(){ vista($('p').getAttribute('aria-pressed')==='true'?'p':'g') }
+draw();
+</script>
+<script type="module">
+// 1. Pega aquí la configuración de tu proyecto de Firebase
+const config={
+  apiKey:'PEGA_AQUI',
+  authDomain:'PEGA_AQUI',
+  projectId:'PEGA_AQUI',
+  appId:'PEGA_AQUI'
+};
+// 2. Correos permitidos. Si queda vacío, entra cualquier cuenta de Google
+const permitidos=[];
+
+const $=id=>document.getElementById(id);
+if(config.apiKey!=='PEGA_AQUI'){
+  document.body.classList.add('bloqueado');
+  $('puerta').hidden=false;
+  try{
+    const V='https://www.gstatic.com/firebasejs/13.5.0/';
+    const {initializeApp}=await import(V+'firebase-app.js');
+    const {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut}=await import(V+'firebase-auth.js');
+    const auth=getAuth(initializeApp(config));
+    $('entrar').onclick=()=>signInWithPopup(auth,new GoogleAuthProvider())
+      .catch(()=>$('aviso').textContent='No se pudo entrar. Prueba abriendo el enlace en Chrome o Safari.');
+    $('salir').onclick=()=>signOut(auth).then(()=>location.reload());
+    onAuthStateChanged(auth,u=>{
+      const ok=!!u && (!permitidos.length || permitidos.includes(u.email));
+      document.body.classList.toggle('bloqueado',!ok);
+      $('puerta').hidden=ok; $('salir').hidden=!ok;
+      if(u && !ok){ $('aviso').textContent=u.email+' no está en la lista. Pide acceso al encargado.'; signOut(auth); }
+    });
+  }catch(e){ $('aviso').textContent='Sin conexión: no se pudo cargar el ingreso.'; }
+}
+</script>
+</body>
+</html>
