@@ -32,7 +32,22 @@ body.bloqueado>:not(#puerta){display:none!important}#puerta{text-align:center;ma
 </div>
 <button id="salir" style="float:left" hidden>Salir</button>
 <button id="tema" style="float:right"></button>
-<h1>Luz de la mañana</h1>
+<div class="bar" style="position:static">
+  <input id="buscar" type="search" placeholder="Buscar canción o himno" aria-label="Buscar">
+  <select id="lista" aria-label="Canciones"><option value="">Elegir…</option></select>
+  <button id="nueva">Agregar</button>
+  <button id="editar" hidden>Editar</button>
+</div>
+<section id="editor" hidden>
+  <p><input id="etit" placeholder="Título" aria-label="Título">
+  <select id="etipo" aria-label="Tipo"><option>Himno</option><option>Canción</option></select>
+  <label>Tono <input id="etono" size="3" value="G"></label></p>
+  <textarea id="eletra" rows="10" style="width:100%" aria-label="Letra con acordes" placeholder="[Verso 1]&#10;[G]Letra con a[D]cordes"></textarea>
+  <p><label>Partitura (opcional) <input type="file" id="exml" accept=".musicxml,.mxl,.xml"></label></p>
+  <button id="guardar">Guardar</button> <button id="cancelar">Cancelar</button>
+  <p id="estado" role="status"></p>
+</section>
+<h1 id="titulo">Luz de la mañana</h1>
 <div class="bar">
   <button id="g" aria-pressed="true">Guitarristas</button>
   <button id="c" aria-pressed="false">Cantantes</button>
@@ -69,7 +84,7 @@ body.bloqueado>:not(#puerta){display:none!important}#puerta{text-align:center;ma
 <script src="https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@3.0.0/build/opensheetmusicdisplay.min.js"></script>
 <script>
 // Canción de ejemplo en formato ChordPro
-const song = `[Verso]
+let song = `[Verso]
 [G]Cuando llega la ma[C]ñana
 [G]canta hoy mi cora[D]zón
 [Em]cada día es un re[C]galo
@@ -82,26 +97,27 @@ const song = `[Verso]
 const S=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const F=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
 const L={C:'Do',D:'Re',E:'Mi',F:'Fa',G:'Sol',A:'La',B:'Si'};
-const BASE=7; // tono original: Sol
+let BASE=7, TONO='G'; // tono original: Sol
 let t=0, latin=false, size=18;
 const $=id=>document.getElementById(id);
 function note(n){
-  const flats=[1,3,5,8,10].includes((BASE+t+12)%12);
+  const flats=[1,3,5,8,10].includes((BASE+(/^[A-G][#b]?m/.test(TONO)?3:0)+t)%12);
   const i=(S.indexOf(n)>=0?S.indexOf(n):F.indexOf(n));
   const r=(flats?F:S)[(i+t+12)%12];
   return latin ? L[r[0]]+r.slice(1) : r;
 }
 const chord=c=>c.replace(/[A-G][#b]?/g,note);
+const limpio=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;');
 function draw(){
-  $('song').innerHTML=song.split('\n').map(line=>{
-    if(/^\[(Verso|Coro|Puente)\]$/.test(line)) return `<h2>${line.slice(1,-1)}</h2>`;
+  $('song').innerHTML=limpio(song).split(/\r?\n/).map(line=>{
+    if(/^\[(Verso|Estrofa|Coro|Puente|Intro|Final)( \d+)?\]$/i.test(line)) return `<h2>${line.slice(1,-1)}</h2>`;
     const parts=line.split(/\[([^\]]+)\]/);
     let out=parts[0]?`<span class="seg"><span class="ch"></span>${parts[0]}</span>`:'';
     for(let i=1;i<parts.length;i+=2)
       out+=`<span class="seg"><span class="ch">${chord(parts[i])}</span>${parts[i+1]}</span>`;
     return `<div class="line">${out}</div>`;
   }).join('');
-  $('key').textContent='Tono: '+note('G');
+  $('key').textContent='Tono: '+chord(TONO);
   $('song').style.fontSize=size+'px';
 }
 let osmd=null, cargada=false, zoom=1;
@@ -134,8 +150,7 @@ function vista(v){
 $('g').onclick=()=>{metronomo(false);vista('g')};
 $('c').onclick=()=>{metronomo(false);vista('c')};
 $('p').onclick=()=>vista('p');
-$('file').onchange=async e=>{
-  const f=e.target.files[0]; if(!f) return;
+async function abrir(f){
   parar(); cargada=false; $('msg').textContent='Cargando…';
   try{
     if(!osmd){
@@ -154,7 +169,8 @@ $('menos').onclick=()=>{t=(t+11)%12;cambiar()};
 $('mas').onclick=()=>{t=(t+1)%12;cambiar()};
 $('lat').onclick=e=>{latin=!latin;e.target.setAttribute('aria-pressed',latin);draw()};
 $('am').onclick=()=>{size=Math.max(14,size-2);draw()};
-$('ap').onclick=()=>{size=Math.min(36,size+2);draw()};
+$('ap').onclick=()=>{size=Math.min(36,size+2);draw()}
+$('file').onchange=e=>{ if(e.target.files[0]) abrir(e.target.files[0]) };
 // Sonido y metrónomo
 let ctx=null, mctx=null, fin=0, reloj=0;
 const tempo=()=>Math.min(240,Math.max(30,Number($('bpm').value)||90));
@@ -240,7 +256,67 @@ if(config.apiKey!=='PEGA_AQUI'){
     const V='https://www.gstatic.com/firebasejs/13.5.0/';
     const {initializeApp}=await import(V+'firebase-app.js');
     const {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut}=await import(V+'firebase-auth.js');
-    const auth=getAuth(initializeApp(config));
+    const fb=initializeApp(config), auth=getAuth(fb);
+    const {getFirestore,collection,doc,getDoc,getDocs,writeBatch,Bytes}=await import(V+'firebase-firestore.js');
+    const db=getFirestore(fb);
+    let canciones=[], actual=null, editando=null;
+    const llenar=()=>{
+      const q=$('buscar').value.toLowerCase();
+      $('lista').replaceChildren(new Option('Elegir…',''),...canciones
+        .filter(c=>c.titulo.toLowerCase().includes(q))
+        .map(c=>new Option(c.titulo+' ('+c.tipo+')',c.id)));
+    };
+    const cargarLista=async()=>{
+      try{
+        const r=await getDocs(collection(db,'canciones'));
+        canciones=r.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.titulo.localeCompare(b.titulo,'es'));
+        llenar();
+      }catch(e){ $('lista').replaceChildren(new Option('Sin permiso para ver canciones','')); }
+    };
+    const mostrar=async c=>{
+      actual=c; $('editar').hidden=!c;
+      if(!c) return;
+      parar(); song=c.letra; TONO=c.tono; t=0;
+      const raiz=c.tono.match(/^[A-G][#b]?/)[0];
+      BASE=S.indexOf(raiz)>=0?S.indexOf(raiz):F.indexOf(raiz);
+      $('titulo').textContent=c.titulo;
+      cargada=false; if(osmd) osmd.clear();
+      $('msg').textContent='Esta canción no tiene partitura.';
+      vista(['g','c','p'].find(i=>$(i).getAttribute('aria-pressed')==='true'));
+      const d=await getDoc(doc(db,'partituras',c.id));
+      if(actual!==c || !d.exists()) return;
+      const x=d.data();
+      await abrir(x.mxl ? new File([x.mxl.toUint8Array()],c.titulo+'.mxl') : new File([x.xml],c.titulo+'.musicxml'));
+    };
+    const formulario=c=>{
+      editando=c; $('editor').hidden=false; $('estado').textContent=''; $('exml').value='';
+      $('etit').value=c?c.titulo:''; $('etipo').value=c?c.tipo:'Himno';
+      $('etono').value=c?c.tono:'G'; $('eletra').value=c?c.letra:'';
+    };
+    $('buscar').oninput=llenar;
+    $('lista').onchange=()=>mostrar(canciones.find(c=>c.id===$('lista').value));
+    $('nueva').onclick=()=>formulario(null);
+    $('editar').onclick=()=>formulario(actual);
+    $('cancelar').onclick=()=>$('editor').hidden=true;
+    $('guardar').onclick=async()=>{
+      const datos={titulo:$('etit').value.trim(),tipo:$('etipo').value,tono:$('etono').value.trim(),letra:$('eletra').value};
+      const f=$('exml').files[0];
+      if(!datos.titulo || !/^[A-G][#b]?m?$/.test(datos.tono)) return $('estado').textContent='Escribe un título y un tono como G, Bb o Em.';
+      if(f && f.size>900000) return $('estado').textContent='La partitura pesa demasiado. Expórtala como .mxl.';
+      $('estado').textContent='Guardando…';
+      try{
+        const ref=editando?doc(db,'canciones',editando.id):doc(collection(db,'canciones'));
+        const lote=writeBatch(db);
+        lote.set(ref,datos);
+        if(f) lote.set(doc(db,'partituras',ref.id), f.name.toLowerCase().endsWith('.mxl')
+          ? {mxl:Bytes.fromUint8Array(new Uint8Array(await f.arrayBuffer()))}
+          : {xml:await f.text()});
+        await lote.commit();
+        $('editor').hidden=true;
+        await cargarLista();
+        $('lista').value=ref.id; mostrar(canciones.find(c=>c.id===ref.id));
+      }catch(e){ $('estado').textContent='No se guardó. Solo los editores pueden guardar; revisa también tu conexión.'; }
+    };
     $('entrar').onclick=()=>signInWithPopup(auth,new GoogleAuthProvider())
       .catch(()=>$('aviso').textContent='No se pudo entrar. Prueba abriendo el enlace en Chrome o Safari.');
     $('salir').onclick=()=>signOut(auth).then(()=>location.reload());
@@ -248,6 +324,7 @@ if(config.apiKey!=='PEGA_AQUI'){
       const ok=!!u && (!permitidos.length || permitidos.includes(u.email));
       document.body.classList.toggle('bloqueado',!ok);
       $('puerta').hidden=ok; $('salir').hidden=!ok;
+      if(ok) cargarLista();
       if(u && !ok){ $('aviso').textContent=u.email+' no está en la lista. Pide acceso al encargado.'; signOut(auth); }
     });
   }catch(e){ $('aviso').textContent='Sin conexión: no se pudo cargar el ingreso.'; }
